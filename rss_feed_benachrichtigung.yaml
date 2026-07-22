@@ -1,0 +1,105 @@
+blueprint:
+  name: RSS Feed – Benachrichtigung an mehrere Geräte
+  description: >
+    Sendet neue Beiträge eines RSS-/Atom-Feeds als Push-Nachricht an
+    ein oder mehrere Home-Assistant-Notify-Ziele.
+  domain: automation
+
+  input:
+    feed_url:
+      name: RSS-Feed-URL
+      description: Muss exakt der URL in der Feedreader-Integration entsprechen.
+      default: "https://status.plex.tv/feed.rss"
+      selector:
+        text:
+          type: url
+
+    notify_targets:
+      name: Benachrichtigungsziele
+      description: >
+        Ein oder mehrere Notify-Entitäten auswählen, z. B.
+        notify.mobile_app_max_handy und notify.mobile_app_tablet.
+      selector:
+        entity:
+          multiple: true
+          filter:
+            - domain: notify
+
+    notification_title:
+      name: Titel
+      description: Der Feed-Titel kann mit {{ rss_title }} eingesetzt werden.
+      default: "Plex-Status: {{ rss_title }}"
+      selector:
+        text:
+
+    notification_message:
+      name: Nachricht
+      description: >
+        Verfügbare Variablen: {{ rss_title }}, {{ rss_description }},
+        {{ rss_content }}, {{ rss_link }}.
+      default: "{{ rss_description }}
+
+{{ rss_link }}"
+      selector:
+        text:
+          multiline: true
+
+    incidents_only:
+      name: Nur Störungen melden
+      description: >
+        Aktivieren, um nur Beiträge mit den unten definierten Schlüsselwörtern
+        im Titel oder Inhalt zu melden.
+      default: false
+      selector:
+        boolean:
+
+    incident_keywords:
+      name: Schlüsselwörter für Störungen
+      description: >
+        Kommagetrennte Liste, Groß-/Kleinschreibung wird ignoriert.
+        Beispiel: incident, outage, disruption, degraded
+      default: "incident, outage, disruption, degraded"
+      selector:
+        text:
+
+mode: queued
+max: 10
+
+variables:
+  feed_url: !input feed_url
+  notify_targets: !input notify_targets
+  incidents_only: !input incidents_only
+  incident_keywords: !input incident_keywords
+
+  rss_title: "{{ trigger.event.data.title | default('Ohne Titel', true) }}"
+  rss_description: "{{ trigger.event.data.description | default('', true) }}"
+  rss_content: "{{ trigger.event.data.content | default('', true) }}"
+  rss_link: "{{ trigger.event.data.link | default('', true) }}"
+
+  rss_text: >-
+    {{ (rss_title ~ ' ' ~ rss_description ~ ' ' ~ rss_content) | lower }}
+
+  keyword_list: >-
+    {{ incident_keywords.lower().split(',') | map('trim') | reject('eq', '') | list }}
+
+trigger:
+  - platform: event
+    event_type: feedreader
+    event_data:
+      feed_url: !input feed_url
+
+condition:
+  - condition: template
+    value_template: >-
+      {{
+        not incidents_only
+        or keyword_list | select('in', rss_text) | list | count > 0
+      }}
+
+action:
+  - action: notify.send_message
+    target:
+      entity_id: !input notify_targets
+    data:
+      title: !input notification_title
+      message: !input notification_message
